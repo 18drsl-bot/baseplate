@@ -107,7 +107,7 @@ local state = {
 	active = false,        -- true while ground is being generated
 	cleared = false,       -- true after switching OFF
 	decor = false,          -- optional fine grass pieces (off by default)
-	drop = 0,              -- custom decimal drop in studs
+	drop = 2.2,            -- default drop in studs; editable in GUI
 	chopIdx = 1,           -- CHOPS[1] = flat ground
 	floorY = 0,            -- height of the floor you stand on
 	topY = 0,              -- height of the level ground top (bumps dip below this)
@@ -117,6 +117,7 @@ local state = {
 local grassColor, displayColor = GRASS_COLOR, GRASS_COLOR
 local baseplateColor = GRASS_COLOR
 local manualBaseplateColor = GRASS_COLOR
+local useOriginalPlateColors = false
 local originalPlateMaterials = setmetatable({}, {__mode = "k"})
 local colorTarget = "Baseplates"
 local originalPlateColors = setmetatable({}, {__mode = "k"})
@@ -476,7 +477,6 @@ end
 local function restorePlateColors()
  for p, color in pairs(originalPlateColors) do
   if p.Parent then p.Color = color end
-  originalPlateColors[p] = nil
  end
  for p, material in pairs(originalPlateMaterials) do
   if p.Parent then p.Material = material end
@@ -497,7 +497,7 @@ local function showAndColorPlate(p, color)
    break
   end
  end
- p.Color = color
+ p.Color = useOriginalPlateColors and originalPlateColors[p] or color
 end
 
 local function applyPickerColor(color)
@@ -545,7 +545,7 @@ local function createPicker()
  round(card, 12)
  outline(card, C.border)
  make("TextLabel", {
-  Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -20, 0, 20),
+  Position = UDim2.fromOffset(10, 4), Size = UDim2.new(1, -90, 0, 20),
   BackgroundTransparency = 1, Text = "COLOR PICKER", TextColor3 = C.text,
   Font = Enum.Font.GothamBold, TextSize = 12, TextXAlignment = Enum.TextXAlignment.Left,
  }, card)
@@ -643,8 +643,8 @@ local function createPicker()
  for i=1,4 do
   slots[i] = tool(savedPanel,tostring(i),UDim2.new((i-1)/4,5,0,23),UDim2.new(1/4,-10,0,34))
  end
- local saveBtn = tool(colorScroll,"Save to slot 1",UDim2.fromOffset(P,466),UDim2.new(.5,-P-3,0,30))
- local resetBtn = tool(colorScroll,"Reset Color",UDim2.new(.5,3,0,466),UDim2.new(.5,-P-3,0,30))
+ local saveBtn = tool(colorScroll,"Save to slot 1",UDim2.fromOffset(P,466),UDim2.new(1,-2*P,0,30))
+ local resetBtn = tool(card,"Reset",UDim2.new(1,-76,0,4),UDim2.fromOffset(66,21))
  local randomBtn = tool(colorScroll,"Random Color",UDim2.fromOffset(P,504),UDim2.new(.5,-P-3,0,30))
  local speedBtn = tool(colorScroll,"Rainbow: 8s/cycle",UDim2.new(.5,3,0,504),UDim2.new(.5,-P-3,0,30))
  colorScroll.CanvasSize = UDim2.fromOffset(0,542)
@@ -664,7 +664,7 @@ local function createPicker()
  end
  local function manual(color, preserveHSV)
   rainbow=false; rb.Text="Rainbow: OFF"; rb.BackgroundColor3=pickerButton
-  if colorTarget == "Baseplates" then manualBaseplateColor = color else grassColor = color end
+  if colorTarget == "Baseplates" then useOriginalPlateColors = false; manualBaseplateColor = color else grassColor = color end
   applyPickerColor(color); sync(color, preserveHSV)
  end
  for i,b in ipairs(presetBtns) do
@@ -685,7 +685,22 @@ local function createPicker()
   nextSlot = nextSlot%#slots+1
   saveBtn.Text = "Save to slot " .. nextSlot
  end))
- track(resetBtn.Activated:Connect(function() manual(GRASS_COLOR) end))
+ track(resetBtn.Activated:Connect(function()
+  local best, bestArea = nil, -1
+  for p in pairs(plates) do
+   if p.Parent then
+    local area = p.Size.X * p.Size.Z
+    if area > bestArea then best, bestArea = p, area end
+   end
+  end
+  local color = best and (originalPlateColors[best] or best.Color) or GRASS_COLOR
+  rainbow = false; rb.Text = "Rainbow: OFF"; rb.BackgroundColor3 = pickerButton
+  useOriginalPlateColors = true
+  manualBaseplateColor = color
+  if colorTarget == "Grass" then grassColor = color end
+  applyPickerColor(color)
+  sync(color)
+ end))
  track(randomBtn.Activated:Connect(function()
   manual(Color3.fromHSV(random:NextNumber(),random:NextNumber(.45,1),random:NextNumber(.55,1)))
  end))
@@ -737,7 +752,7 @@ local function createPicker()
   end))
  end
  track(rb.Activated:Connect(function()
-  rainbow=not rainbow; if rainbow then phase=select(1,selectedColor():ToHSV()) end; rb.Text=rainbow and "Rainbow: ON" or "Rainbow: OFF"
+  rainbow=not rainbow; if rainbow then if colorTarget == "Baseplates" then useOriginalPlateColors = false end; phase=select(1,selectedColor():ToHSV()) end; rb.Text=rainbow and "Rainbow: ON" or "Rainbow: OFF"
   rb.BackgroundColor3=rainbow and C.btnSel or pickerButton
   if not rainbow then
    local color = colorTarget == "Baseplates" and manualBaseplateColor or grassColor
@@ -866,7 +881,10 @@ end
 
 local function scan()
 	for _, d in ipairs(workspace:GetDescendants()) do
-		if isBaseplate(d) then plates[d] = true end
+		if isBaseplate(d) then
+            plates[d] = true
+            if originalPlateColors[d] == nil then originalPlateColors[d] = d.Color end
+        end
 	end
 end
 
@@ -1543,6 +1561,7 @@ track(workspace.DescendantAdded:Connect(function(d)
 		if unloaded or plates[d] or not d.Parent then return end
 		if not isBaseplate(d) then return end
 		plates[d] = true
+        if originalPlateColors[d] == nil then originalPlateColors[d] = d.Color end
 		if state.cleared or not state.active then return end
 		if not state.hadPlate then
 			-- the game's real baseplate just loaded, so rebuild at its height
