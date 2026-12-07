@@ -60,7 +60,7 @@ local GRASS_COLOR     = Color3.fromRGB(99, 95, 98)         -- #635F62
 local GRASS_PER_CHUNK = isTouch and 45 or 80               -- pieces per 128x128 square
 local GRASS_RADIUS    = isTouch and 100 or 160             -- grass pieces only exist this close to you
 
--- Drop = how far the grass sits below the baseplate surface (same level everywhere)
+-- Drop = how far the actual baseplates and generated terrain move down from their original height
 local MAX_DROP = 1000 -- maximum custom drop in studs
 -- Chop = how bumpy grass is. Bumps only dip DOWN from the level top, so nothing pokes above the floor.
 local CHOPS = {
@@ -107,7 +107,7 @@ local state = {
 	active = false,        -- true while ground is being generated
 	cleared = false,       -- true after switching OFF
 	decor = false,          -- optional fine grass pieces (off by default)
-	drop = 0,              -- custom whole-number drop in studs
+	drop = 0,              -- custom decimal drop in studs
 	chopIdx = 1,           -- CHOPS[1] = flat ground
 	floorY = 0,            -- height of the floor you stand on
 	topY = 0,              -- height of the level ground top (bumps dip below this)
@@ -126,6 +126,7 @@ for _, m in ipairs(MATS) do
  if m.mat then originalColors[m.mat] = terrain:GetMaterialColor(m.mat) end
 end
 local plates = {}          -- set of baseplate parts: part -> true
+local originalPlateCFrames = setmetatable({}, {__mode = "k"})
 local built = {}           -- chunk key -> { x, y, z, mat }
 local builtCount = 0
 local grass = {}           -- chunk key -> { folder, x, z, amp, top, chop }
@@ -437,6 +438,7 @@ local dropBox = make("TextBox", {
     Text = tostring(state.drop), TextColor3 = C.text,
     Font = Enum.Font.GothamBold, TextSize = FS + 1,
     ClearTextOnFocus = false, MultiLine = false,
+    TextEditable = true, TextXAlignment = Enum.TextXAlignment.Left,
 }, dropPanel)
 round(dropBox, 5)
 
@@ -792,15 +794,39 @@ end
 
 local function isBaseplate(p)
 	if not p:IsA("BasePart") or p:IsA("Terrain") or p:IsDescendantOf(grassFolder) then return false end
-	if not p.CanCollide and p.Transparency == 1 then return false end
+	if not p.Anchored or not p.CanCollide then return false end
 	local s = p.Size
 	if s.Y > 50 then return false end
 	if math.abs(p.CFrame.UpVector.Y) < 0.9 then return false end
 	return (s.X > 100 and s.Z > 100) or nameLooksLikeFloor(p.Name)
 end
 
+-- Always move from the saved original transform, never from the last drop.
+local function applyPlateDrop(p)
+    if not p.Parent or not p.Anchored then return end
+    if originalPlateCFrames[p] == nil then
+        originalPlateCFrames[p] = p.CFrame
+    end
+    local target = originalPlateCFrames[p] - Vector3.new(0, state.drop, 0)
+    if p.CFrame ~= target then p.CFrame = target end
+end
+
+local function applyAllPlateDrops()
+    for p in pairs(plates) do
+        applyPlateDrop(p)
+    end
+end
+
+local function restorePlatePositions()
+    for p, original in pairs(originalPlateCFrames) do
+        if p.Parent then p.CFrame = original end
+        originalPlateCFrames[p] = nil
+    end
+end
+
 -- Hide baseplate locally without changing its collision settings
 local function hide(p)
+ applyPlateDrop(p)
  -- Clear always hides the plate, regardless of the color-picker target.
  if state.material ~= nil and colorTarget == "Baseplates" then
   showAndColorPlate(p, baseplateColor)
@@ -822,6 +848,7 @@ end
 
 -- Makes every baseplate visible again. Returns how many it restored.
 local function restorePlates()
+ restorePlatePositions()
  restorePlateColors()
 	local n = 0
 	for p in pairs(plates) do
@@ -859,12 +886,17 @@ local function computeGround()
 	end
 	state.hadPlate = best ~= nil
 	if best then
-		-- floorY = the surface you actually stand on; the terrain sits Drop studs under it
-		state.floorY = best.Position.Y + best.Size.Y / 2
-		state.topY = state.floorY - state.drop
+        -- Use the original transform so repeated edits cannot accumulate.
+        local original = originalPlateCFrames[best] or best.CFrame
+        local size = best.Size
+        local halfHeight = (math.abs(original.RightVector.Y) * size.X
+            + math.abs(original.UpVector.Y) * size.Y
+            + math.abs(original.LookVector.Y) * size.Z) / 2
+        state.floorY = original.Position.Y + halfHeight - state.drop
+        state.topY = state.floorY
 	else
-		state.floorY = 0
-		state.topY = 0
+		state.floorY = -state.drop
+		state.topY = state.floorY
 	end
 end
 
@@ -1114,6 +1146,7 @@ local function processItem(item)
 		-- Restore a partially written chunk if generation fails.
   if backup then pcall(restoreChunk,{backup=backup}) end
   -- stop instead of repeating the same error every frame
+        restorePlates()
 		state.active = false
 		powerBtn.Text = "OFF"; powerBtn.BackgroundColor3 = C.bad
 		announce = false
@@ -1123,7 +1156,9 @@ local function processItem(item)
 	end
 end
 
+local dropPending = false
 local function beginBuild(label, wipe)
+    dropPending = false
 	state.cleared = false
 	state.active = true
 	state.label = label
@@ -1135,6 +1170,7 @@ local function beginBuild(label, wipe)
         announce, dirty = false, false
         clearGrass()
         if not restoreBuilt() then
+            restorePlates()
             state.active = false
             powerBtn.Text = "OFF"
             powerBtn.BackgroundColor3 = C.bad
@@ -1161,9 +1197,10 @@ local function beginBuild(label, wipe)
 	state.needHide = true
 	announce = true
 	if wipe then
-		if not restoreBuilt() then state.active=false; powerBtn.Text="OFF"; powerBtn.BackgroundColor3=C.bad; setStatus("Could not restore terrain",C.bad); return end
+		if not restoreBuilt() then restorePlates(); state.active=false; powerBtn.Text="OFF"; powerBtn.BackgroundColor3=C.bad; setStatus("Could not restore terrain",C.bad); return end
 		clearGrass()
 	end
+	applyAllPlateDrops()
 	if colorTarget == "Baseplates" then applyPickerColor(baseplateColor) end
 	dirty = true
 	planTimer = 1   -- plan on the very next frame
@@ -1187,7 +1224,7 @@ local function clearAll()
  return shown,restored
 end
 track(RunService.Heartbeat:Connect(function(dt)
-	if not state.active or state.material == nil then return end
+	if not state.active or state.material == nil or dropPending then return end
 
 	planTimer = planTimer + dt
 	if planTimer >= 0.25 then
@@ -1287,32 +1324,56 @@ track(decorBtn.Activated:Connect(function()
 	end
 end))
 
--- Drop: how far below the baseplate the grass sits (same level everywhere)
+-- Drop: move the floor immediately; rebuild terrain after typing settles.
 local filteringDrop = false
-track(dropBox:GetPropertyChangedSignal("Text"):Connect(function()
-    if filteringDrop then return end
-    local original = dropBox.Text
-    local digits = original:gsub("%D", "")
-    if original == digits then return end
-    local cursor = dropBox.CursorPosition
-    filteringDrop = true
-    dropBox.Text = digits
-    if cursor > 0 and dropBox:IsFocused() then
-        dropBox.CursorPosition = #original:sub(1, cursor - 1):gsub("%D", "") + 1
-    end
-    filteringDrop = false
-end))
-
-track(dropBox.FocusLost:Connect(function()
-    local value = tonumber(dropBox.Text) or state.drop
+local dropRevision = 0
+local function updateDrop(value)
     value = math.clamp(value, 0, MAX_DROP)
-    dropBox.Text = tostring(value)
     if value == state.drop then return end
     state.drop = value
     computeGround()
-    if state.active then
+    dropRevision += 1
+    local revision = dropRevision
+    if not state.active then return end
+    applyAllPlateDrops()
+    dropPending = true
+    -- Stop old-height generation while the input is being edited.
+    queue, qi = {}, 1
+    dirty, announce = false, false
+    task.delay(0.2, function()
+        if unloaded or not state.active or revision ~= dropRevision then return end
+        computeGround()
         beginBuild(state.label, true)
+    end)
+end
+-- Never rewrite the text while typing: preserve trailing dots and cursor.
+local function parseDrop(text)
+    text = text:gsub(",", ".")
+    if not text:match("^%d*%.?%d*$") then return nil end
+    return tonumber(text)
+end
+local lastValidDropText = tostring(state.drop)
+track(dropBox:GetPropertyChangedSignal("Text"):Connect(function()
+    if filteringDrop then return end
+    local value = parseDrop(dropBox.Text)
+    if value then
+        lastValidDropText = dropBox.Text:gsub(",", ".")
+        updateDrop(value)
     end
+end))
+track(dropBox.FocusLost:Connect(function()
+    local value = parseDrop(dropBox.Text)
+    local text = dropBox.Text:gsub(",", ".")
+    if not value then
+        text = lastValidDropText
+        value = parseDrop(text) or state.drop
+    end
+    if value > MAX_DROP then text = tostring(MAX_DROP) end
+    filteringDrop = true
+    dropBox.Text = text
+    filteringDrop = false
+    lastValidDropText = text
+    updateDrop(value)
 end))
 
 -- Chop: how bumpy the grass is
@@ -1487,9 +1548,12 @@ track(workspace.DescendantAdded:Connect(function(d)
 			-- the game's real baseplate just loaded, so rebuild at its height
 			computeGround()
 			beginBuild(state.label, true)
-		elseif state.active and (state.material == nil or colorTarget == "Baseplates" or not state.needHide) then
-			pcall(hide, d)
-		end
+        else
+            applyPlateDrop(d)
+            if state.material == nil or colorTarget == "Baseplates" or not state.needHide then
+                pcall(hide, d)
+            end
+        end
 	end)
 end))
 
