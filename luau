@@ -525,10 +525,21 @@ end
 local function createPicker()
  local pickerBackground = C.title
  local pickerButton = C.btn
- local card = make("Frame", {
-  Position = UDim2.fromOffset(P, tabH + 4), Size = UDim2.new(1, -2 * P, 0, 199),
-  BackgroundColor3 = pickerBackground, BorderSizePixel = 0,
+ -- Keep the tabs, status and range slider fixed while the color tools scroll.
+ local colorScroll = make("ScrollingFrame", {
+  Name = "ColorTools", Position = UDim2.fromOffset(0, tabH),
+  Size = UDim2.new(1, 0, 0, statusY - tabH - 6),
+  BackgroundTransparency = 1, BorderSizePixel = 0,
+  CanvasSize = UDim2.fromOffset(0, 505),
+  ScrollBarThickness = 5, ScrollBarImageColor3 = C.fill,
+  ScrollingDirection = Enum.ScrollingDirection.Y,
+  VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
+  ClipsDescendants = true,
  }, colorPage)
+ local card = make("Frame", {
+  Position = UDim2.fromOffset(P, 4), Size = UDim2.new(1, -2 * P, 0, 199),
+  BackgroundColor3 = pickerBackground, BorderSizePixel = 0,
+ }, colorScroll)
  round(card, 12)
  outline(card, C.border)
  make("TextLabel", {
@@ -566,16 +577,78 @@ local function createPicker()
   local f = make("TextBox", {Position=UDim2.new(x,10,0,164), Size=UDim2.new(w,-(i==4 and 20 or 14),0,27), BackgroundColor3=C.btn, TextColor3=C.text, TextSize=12, Font=Enum.Font.GothamBold, ClearTextOnFocus=false, BorderSizePixel=0}, card)
   round(f,6); outline(f, C.border); fields[i]=f
  end
- local rb = make("TextButton", {Position=UDim2.fromOffset(P,tabH+211), Size=UDim2.new(.5,-P-3,0,35), BackgroundColor3=pickerButton, TextColor3=C.text, Text="Rainbow: OFF", Font=Enum.Font.GothamBold, TextSize=13, BorderSizePixel=0}, colorPage)
+ local rb = make("TextButton", {Position=UDim2.fromOffset(P,211), Size=UDim2.new(.5,-P-3,0,35), BackgroundColor3=pickerButton, TextColor3=C.text, Text="Rainbow: OFF", Font=Enum.Font.GothamBold, TextSize=13, BorderSizePixel=0}, colorScroll)
  round(rb, 8)
  outline(rb, C.border)
  local targetBtn = make("TextButton", {
-  Position=UDim2.new(.5,3,0,tabH+211), Size=UDim2.new(.5,-P-3,0,35),
+  Position=UDim2.new(.5,3,0,211), Size=UDim2.new(.5,-P-3,0,35),
   BackgroundColor3=C.btnSel, TextColor3=C.text, Text="Baseplates",
   Font=Enum.Font.GothamBold, TextSize=12, BorderSizePixel=0,
- }, colorPage)
+ }, colorScroll)
  round(targetBtn,8)
  outline(targetBtn, C.border)
+ -- New tools, styled using the same blue palette.
+ local function panel(y, height)
+  local f = make("Frame", {
+   Position = UDim2.fromOffset(P, y), Size = UDim2.new(1, -2*P, 0, height),
+   BackgroundColor3 = C.title, BorderSizePixel = 0,
+  }, colorScroll)
+  round(f, 9); outline(f, C.border)
+  return f
+ end
+ local function caption(parent, text, x, y, width)
+  return make("TextLabel", {
+   Position = UDim2.fromOffset(x,y), Size = UDim2.new(1,width,0,18),
+   BackgroundTransparency = 1, Text = text, TextColor3 = C.text,
+   Font = Enum.Font.GothamBold, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Left,
+  }, parent)
+ end
+ local function tool(parent, text, pos, size)
+  local btn = make("TextButton", {
+   Position = pos, Size = size, BackgroundColor3 = C.btn,
+   TextColor3 = C.text, Text = text, Font = Enum.Font.GothamBold,
+   TextSize = 11, BorderSizePixel = 0,
+  }, parent)
+  round(btn, 6); outline(btn, C.border)
+  return btn
+ end
+ local previewPanel = panel(254, 42)
+ local preview = make("Frame", {
+  Position = UDim2.fromOffset(8,8), Size = UDim2.fromOffset(36,26),
+  BackgroundColor3 = selectedColor(), BorderSizePixel = 0,
+ }, previewPanel)
+ round(preview,6); outline(preview,C.border)
+ local previewText = caption(previewPanel, "", 52, 12, -60)
+
+ local presetPanel = panel(304, 76)
+ caption(presetPanel, "PRESET COLORS", 8, 2, -16)
+ local presets = {
+  Color3.fromRGB(255,255,255), Color3.fromRGB(99,95,98), Color3.fromRGB(15,15,15),
+  Color3.fromRGB(239,68,68), Color3.fromRGB(249,115,22), Color3.fromRGB(250,204,21),
+  Color3.fromRGB(34,197,94), Color3.fromRGB(20,184,166), Color3.fromRGB(56,189,248),
+  Color3.fromRGB(59,130,246), Color3.fromRGB(168,85,247), Color3.fromRGB(236,72,153),
+ }
+ local presetBtns = {}
+ for i,color in ipairs(presets) do
+  local col,row = (i-1)%6,math.floor((i-1)/6)
+  local b = tool(presetPanel,"",UDim2.new(col/6,5,0,23+row*24),UDim2.new(1/6,-10,0,20))
+  b.BackgroundColor3 = color; presetBtns[i] = b
+ end
+
+ local savedPanel = panel(388, 70)
+ caption(savedPanel, "SAVED COLORS (SESSION)", 8, 2, -16)
+ local saved, slots, nextSlot = {}, {}, 1
+ for i=1,4 do
+  slots[i] = tool(savedPanel,tostring(i),UDim2.new((i-1)/4,5,0,23),UDim2.new(1/4,-10,0,34))
+ end
+ local saveBtn = tool(colorScroll,"Save to slot 1",UDim2.fromOffset(P,466),UDim2.new(.5,-P-3,0,30))
+ local resetBtn = tool(colorScroll,"Reset Color",UDim2.new(.5,3,0,466),UDim2.new(.5,-P-3,0,30))
+ local randomBtn = tool(colorScroll,"Random Color",UDim2.fromOffset(P,504),UDim2.new(.5,-P-3,0,30))
+ local speedBtn = tool(colorScroll,"Rainbow: 8s/cycle",UDim2.new(.5,3,0,504),UDim2.new(.5,-P-3,0,30))
+ colorScroll.CanvasSize = UDim2.fromOffset(0,542)
+ local speeds, speedIndex = {2,4,8,16,32}, 3
+ local phase = 0
+ local random = Random.new()
  local h,s,v = selectedColor():ToHSV()
  local function sync(color, preserveHSV)
   if not preserveHSV then h,s,v = color:ToHSV() end
@@ -584,12 +657,40 @@ local function createPicker()
   marker.Position=UDim2.fromScale(.5,h)
   local vals={math.round(color.R*255),math.round(color.G*255),math.round(color.B*255),string.format("%02X%02X%02X",math.round(color.R*255),math.round(color.G*255),math.round(color.B*255))}
   for i,f in ipairs(fields) do if not f:IsFocused() then f.Text=tostring(vals[i]) end end
+  preview.BackgroundColor3 = color
+  previewText.Text = "#" .. vals[4] .. "  |  " .. vals[1] .. ", " .. vals[2] .. ", " .. vals[3]
  end
  local function manual(color, preserveHSV)
   rainbow=false; rb.Text="Rainbow: OFF"; rb.BackgroundColor3=pickerButton
   if colorTarget == "Baseplates" then manualBaseplateColor = color else grassColor = color end
   applyPickerColor(color); sync(color, preserveHSV)
  end
+ for i,b in ipairs(presetBtns) do
+  local color = presets[i]
+  track(b.Activated:Connect(function() manual(color) end))
+ end
+ for i,b in ipairs(slots) do
+  local slot = i
+  track(b.Activated:Connect(function()
+   if saved[slot] then manual(saved[slot]) end
+  end))
+ end
+ track(saveBtn.Activated:Connect(function()
+  local color = selectedColor()
+  saved[nextSlot] = color
+  slots[nextSlot].BackgroundColor3 = color
+  slots[nextSlot].TextColor3 = (color.R*.299+color.G*.587+color.B*.114 > .5) and Color3.new(0,0,0) or Color3.new(1,1,1)
+  nextSlot = nextSlot%#slots+1
+  saveBtn.Text = "Save to slot " .. nextSlot
+ end))
+ track(resetBtn.Activated:Connect(function() manual(GRASS_COLOR) end))
+ track(randomBtn.Activated:Connect(function()
+  manual(Color3.fromHSV(random:NextNumber(),random:NextNumber(.45,1),random:NextNumber(.55,1)))
+ end))
+ track(speedBtn.Activated:Connect(function()
+  speedIndex = speedIndex%#speeds+1
+  speedBtn.Text = "Rainbow: " .. speeds[speedIndex] .. "s/cycle"
+ end))
  local drag, touch
  local function update(input)
   local box=drag
@@ -607,7 +708,7 @@ local function createPicker()
   }, box)
   track(hit.InputBegan:Connect(function(i)
    if i.UserInputType==Enum.UserInputType.MouseButton1 or i.UserInputType==Enum.UserInputType.Touch then
-    drag=box; touch=i.UserInputType==Enum.UserInputType.Touch and i or nil; update(i)
+    drag=box; touch=i.UserInputType==Enum.UserInputType.Touch and i or nil; colorScroll.ScrollingEnabled=false; update(i)
    end
   end))
  end
@@ -615,7 +716,10 @@ local function createPicker()
   if drag and (touch and i==touch or not touch and i.UserInputType==Enum.UserInputType.MouseMovement) then update(i) end
  end))
  track(UIS.InputEnded:Connect(function(i)
-  if drag and (touch and i==touch or not touch and i.UserInputType==Enum.UserInputType.MouseButton1) then drag=nil; touch=nil end
+  if drag and (touch and i==touch or not touch and i.UserInputType==Enum.UserInputType.MouseButton1) then drag=nil; touch=nil; colorScroll.ScrollingEnabled=true end
+ end))
+ track(UIS.WindowFocusReleased:Connect(function()
+  drag=nil; touch=nil; colorScroll.ScrollingEnabled=true
  end))
  for j,f in ipairs(fields) do
   track(f.FocusLost:Connect(function()
@@ -631,7 +735,7 @@ local function createPicker()
   end))
  end
  track(rb.Activated:Connect(function()
-  rainbow=not rainbow; rb.Text=rainbow and "Rainbow: ON" or "Rainbow: OFF"
+  rainbow=not rainbow; if rainbow then phase=select(1,selectedColor():ToHSV()) end; rb.Text=rainbow and "Rainbow: ON" or "Rainbow: OFF"
   rb.BackgroundColor3=rainbow and C.btnSel or pickerButton
   if not rainbow then
    local color = colorTarget == "Baseplates" and manualBaseplateColor or grassColor
@@ -663,10 +767,11 @@ local function createPicker()
  local elapsed=0
  track(RunService.Heartbeat:Connect(function(dt)
   if not rainbow or not state.active or state.material == nil or (colorTarget=="Grass" and state.material~=Enum.Material.Grass) then return end
+  phase=(phase+dt/speeds[speedIndex])%1
   elapsed=elapsed+dt
   if elapsed<0.1 then return end
   elapsed=0
-  local color=Color3.fromHSV((os.clock()/8)%1,0.85,1)
+  local color=Color3.fromHSV(phase,0.85,1)
   applyPickerColor(color)
   if colorPage.Visible then sync(color) end
  end))
